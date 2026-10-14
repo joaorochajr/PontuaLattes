@@ -10,6 +10,7 @@ cada integrante.
 Depende de pdfplumber (pip install pdfplumber).
 """
 
+import datetime
 import re
 import unicodedata
 
@@ -131,6 +132,42 @@ def extrair_eventos(texto):
 	return resultado
 
 
+_ITEM_EVENTO = re.compile(r"((?:19|20)\d{2})\.\s*\(([^)]*)\)")
+
+
+def _itens_numerados(bloco_linhas):
+	"""Separa os itens "1.", "2.", ... (marcador em linha propria) em blocos de texto."""
+	itens = []
+	esperado = 1
+	for linha in bloco_linhas:
+		if linha.strip() == f"{esperado}.":
+			itens.append([])
+			esperado += 1
+		elif itens:
+			itens[-1].append(linha)
+	return [_juntar(item) for item in itens]
+
+
+def extrair_eventos_detalhados(texto):
+	"""Como extrair_eventos, mas devolve cada item com o ano e o tipo
+	("Oficina", "Feira", "Congresso"...), lidos do trecho final "2025. (Oficina)"."""
+	linhas = _linhas(texto)
+	resultado = {"eventos_participacao": [], "eventos_organizacao": []}
+
+	chaves = dict(zip(_SUBSECOES_EVENTOS, ("eventos_participacao", "eventos_organizacao")))
+	for titulo, chave in chaves.items():
+		inicio = _indice_secao(linhas, titulo)
+		if inicio is None:
+			continue
+		fim = _fim_da_secao(linhas, inicio, extras=_SUBSECOES_EVENTOS)
+		for item in _itens_numerados(linhas[inicio + 1:fim]):
+			achados = _ITEM_EVENTO.findall(item)
+			ano, tipo = (int(achados[-1][0]), achados[-1][1].strip()) if achados else (None, "")
+			resultado[chave].append({"ano": ano, "tipo": tipo})
+
+	return resultado
+
+
 # ---------------------------------------------------------------------------
 # Projetos
 # ---------------------------------------------------------------------------
@@ -140,6 +177,13 @@ _PERIODO = re.compile(r"^((?:19|20)\d{2})\s*-\s*((?:19|20)\d{2}|Atual)\s*$", re.
 
 def _juntar(linhas):
 	return re.sub(r"\s+", " ", " ".join(linhas)).strip()
+
+
+def _tem_bolsa(bloco):
+	"""True se o financiador do projeto e uma bolsa ("... - Bolsa")."""
+	achado = re.search(r"Financiador\(es\):(.*)$", bloco)
+	trecho = _sem_acento(achado.group(1)) if achado else ""
+	return bool(re.search(r"-\s*bolsa\b", trecho))
 
 
 def extrair_projetos(texto, titulo_secao="Projetos de extensão", nome_titular=None):
@@ -158,7 +202,7 @@ def extrair_projetos(texto, titulo_secao="Projetos de extensão", nome_titular=N
 		return []
 
 	nome_titular = _sem_acento(nome_titular or extrair_nome(texto) or "")
-	ano_corrente_padrao = 2026
+	ano_corrente_padrao = datetime.date.today().year
 
 	projetos = []
 	for ordem, i in enumerate(inicios):
@@ -192,9 +236,17 @@ def extrair_projetos(texto, titulo_secao="Projetos de extensão", nome_titular=N
 			"duracao_anos": duracao,
 			"papel": papel,
 			"concluido": "concluido" in _sem_acento(bloco),
+			"tem_bolsa": _tem_bolsa(bloco),
+			"bolsista": papel is not None and _tem_bolsa(bloco),
 		})
 
 	return projetos
+
+
+_SECOES_PROJETOS = (
+	"Projetos de pesquisa", "Projetos de extensão", "Projetos de desenvolvimento",
+	"Projetos de ensino", "Projetos de outra natureza",
+)
 
 
 def classificar_projetos_extensao(projetos):
@@ -235,7 +287,14 @@ def extrair_do_pdf(origem):
 
 	projetos = extrair_projetos(texto, "Projetos de extensão", nome)
 
-	dados = {"nome": nome, "projetos_extensao": projetos}
+	# Todos os tipos de projeto, para o barema AERI (programas acadêmicos).
+	projetos_programas = []
+	for titulo_secao in _SECOES_PROJETOS:
+		for projeto in extrair_projetos(texto, titulo_secao, nome):
+			projetos_programas.append(dict(projeto, secao=titulo_secao))
+
+	dados = {"nome": nome, "projetos_extensao": projetos, "projetos_programas": projetos_programas}
 	dados.update(extrair_eventos(texto))
+	dados.update(extrair_eventos_detalhados(texto))
 	dados.update(classificar_projetos_extensao(projetos))
 	return dados

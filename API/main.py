@@ -23,6 +23,17 @@ from database import (
 )
 
 
+def _validar_ano_ingresso(bruto):
+    """Devolve (ano, erro). Vazio e permitido; informado precisa ser um ano real."""
+    bruto = str(bruto or "").strip()
+    if not bruto:
+        return None, None
+    ano_maximo = datetime.date.today().year
+    if not (bruto.isdigit() and 1990 <= int(bruto) <= ano_maximo):
+        return None, f"Ano de ingresso inválido: informe um ano entre 1990 e {ano_maximo}."
+    return int(bruto), None
+
+
 # Limite do PDF enviado pelo avaliador (o currículo Lattes completo costuma
 # ter menos de 2 MB, mesmo com 90 páginas).
 MAX_PDF_BYTES = 12 * 1024 * 1024
@@ -297,20 +308,14 @@ class ICCollectHandler(BaseHTTPRequestHandler):
             # Ano de ingresso na graduacao: so o barema AERI usa (edital 03/2026,
             # item 10.2). Vazio e permitido; valor informado precisa ser um ano real.
             ano_ingresso = None
-            bruto_ingresso = str(payload.get("ano_ingresso") or "").strip()
-            if bruto_ingresso and tipo_lattes == "aeri":
-                ano_maximo = datetime.date.today().year
-                if not (bruto_ingresso.isdigit() and 1990 <= int(bruto_ingresso) <= ano_maximo):
+            if tipo_lattes == "aeri":
+                ano_ingresso, erro_ano = _validar_ano_ingresso(payload.get("ano_ingresso"))
+                if erro_ano:
                     self._send_json(
-                        {
-                            "success": False,
-                            "message": f"Ano de ingresso inválido: informe um ano entre 1990 e {ano_maximo}.",
-                            "code": None,
-                        },
+                        {"success": False, "message": erro_ano, "code": None},
                         HTTPStatus.BAD_REQUEST,
                     )
                     return
-                ano_ingresso = int(bruto_ingresso)
 
             try:
                 resultado = buscaLattes(url_lattes, tipo_lattes, ano_ingresso)
@@ -376,6 +381,14 @@ class ICCollectHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            ano_ingresso, erro_ano = _validar_ano_ingresso(payload.get("ano_ingresso"))
+            if erro_ano:
+                self._send_json(
+                    {"success": False, "message": erro_ano},
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+
             try:
                 dados_pdf = extrair_do_pdf(conteudo)
             except Exception as exc:
@@ -395,7 +408,7 @@ class ICCollectHandler(BaseHTTPRequestHandler):
                     if chave != "projetos_extensao"
                 },
                 "projetos_extensao": dados_pdf.get("projetos_extensao") or [],
-                "sugestoes": sugerir_preenchimento_extensao(dados_pdf),
+                "sugestoes": sugerir_preenchimento_extensao(dados_pdf, ano_ingresso),
             })
             return
 
@@ -404,9 +417,9 @@ class ICCollectHandler(BaseHTTPRequestHandler):
             code = str(payload.get("code") or "").strip()
             quantidades = payload.get("quantidades")
 
-            if tipo not in ("extensao_docente", "extensao_discente"):
+            if tipo not in ("aeri", "extensao_docente", "extensao_discente"):
                 self._send_json(
-                    {"success": False, "message": "Ajuste manual disponível apenas no barema PIBEX."},
+                    {"success": False, "message": "Ajuste manual disponível apenas nos baremas AERI e PIBEX."},
                     HTTPStatus.BAD_REQUEST,
                 )
                 return

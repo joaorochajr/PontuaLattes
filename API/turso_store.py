@@ -301,7 +301,7 @@ def _migrate():
 
 	# Marca quem teve a nota ajustada manualmente (PDF do currículo ou digitação),
 	# para o histórico distinguir nota automática de nota informada.
-	for tabela in ("barema_extensao_docente", "barema_extensao_discente"):
+	for tabela in ("barema_aeri", "barema_extensao_docente", "barema_extensao_discente"):
 		try:
 			_q(f"ALTER TABLE {tabela} ADD COLUMN ajuste_manual INTEGER NOT NULL DEFAULT 0")
 		except Exception:
@@ -395,10 +395,10 @@ def get_consultas(success=None, page=1, per_page=10, tipo="ic"):
 	tipo = normalizar_tipo(tipo)
 	offset = max(page - 1, 0) * per_page
 	barema_table = _tabela_barema(tipo)
-	# Só as tabelas de extensão têm a marca de ajuste manual; IC e AERI
-	# seguem intocadas e devolvem zero fixo.
+	# Só AERI e extensão têm a marca de ajuste manual; o IC segue intocado
+	# e devolve zero fixo.
 	coluna_ajuste = (
-		"b.ajuste_manual" if tipo in ("extensao_docente", "extensao_discente")
+		"b.ajuste_manual" if tipo in ("aeri", "extensao_docente", "extensao_discente")
 		else "0 AS ajuste_manual"
 	)
 
@@ -582,6 +582,7 @@ def registrar_barema_aeri(consulta_id, code, nome, barema_resultado):
 			total_bruto            = excluded.total_bruto,
 			total_limitado         = excluded.total_limitado,
 			barema_json            = excluded.barema_json,
+			ajuste_manual      = 0,
 			updated_at             = excluded.updated_at
 		""",
 		(
@@ -637,6 +638,7 @@ def registrar_barema_extensao_docente(consulta_id, code, nome, barema_resultado)
 			total_bruto        = excluded.total_bruto,
 			total_limitado     = excluded.total_limitado,
 			barema_json        = excluded.barema_json,
+			ajuste_manual      = 0,
 			updated_at         = excluded.updated_at
 		""",
 		(
@@ -689,6 +691,7 @@ def registrar_barema_extensao_discente(consulta_id, code, nome, barema_resultado
 			total_bruto       = excluded.total_bruto,
 			total_limitado    = excluded.total_limitado,
 			barema_json       = excluded.barema_json,
+			ajuste_manual      = 0,
 			updated_at        = excluded.updated_at
 		""",
 		(
@@ -733,6 +736,12 @@ def obter_barema(tipo, code):
 
 # Colunas de subtotal de cada modalidade de extensão, na ordem das seções.
 _COLUNAS_AJUSTE = {
+	"aeri": (
+		("participacoes_eventos", "participacoes"),
+		("producao_cientifica", "producao"),
+		("representacao_lideranca", "representacao"),
+		("participacao_programas", "programas"),
+	),
 	"extensao_docente": (
 		("titulacao", "titulacao"),
 		("atuacao_extensao", "atuacao"),

@@ -418,60 +418,22 @@ function renderBarema(barema) {
 }
 
 function renderBaremaAERI(barema) {
-	const baremaCardTitle = document.getElementById('barema-card-title');
-
-	if (!barema || !barema.success) {
-		baremaSummary.innerHTML = '<div class="publication-item">Barema AERI não disponível.</div>';
-		baremaSections.innerHTML = '';
-		baremaObservations.innerHTML = '';
-		statBaremaTotal.textContent = '0';
-		return;
-	}
-
-	if (baremaCardTitle) baremaCardTitle.textContent = 'Barema discente (Edital AERI)';
-	statBaremaTotal.textContent = formatNumber(barema.total_limitado);
-
-	baremaSummary.innerHTML = `
-		<div class="barema-highlight-grid">
-			<div class="barema-highlight-item">
-				<span class="barema-highlight-label">Participações/Eventos</span>
-				<strong>${formatNumber(barema.participacoes_eventos?.subtotal_limitado)}</strong>
-			</div>
-			<div class="barema-highlight-item">
-				<span class="barema-highlight-label">Produção Científica</span>
-				<strong>${formatNumber(barema.producao_cientifica?.subtotal_limitado)}</strong>
-			</div>
-			<div class="barema-highlight-item">
-				<span class="barema-highlight-label">Representação/Liderança</span>
-				<strong>${formatNumber(barema.representacao_lideranca?.subtotal_limitado)}</strong>
-			</div>
-			<div class="barema-highlight-item">
-				<span class="barema-highlight-label">Programas/Estágios</span>
-				<strong>${formatNumber(barema.participacao_programas?.subtotal_limitado)}</strong>
-			</div>
-			<div class="barema-highlight-item barema-highlight-total">
-				<span class="barema-highlight-label">Total final</span>
-				<strong>${formatNumber(barema.total_limitado)}</strong>
-			</div>
-		</div>
-	`;
-
-	baremaSections.innerHTML = [
-		renderBaremaSection('I - Participações / Eventos', barema.participacoes_eventos || {}, '10'),
-		renderBaremaSection('II - Produção Científica', barema.producao_cientifica || {}, '10'),
-		renderBaremaSection('III - Representação / Liderança Estudantil', barema.representacao_lideranca || {}, '10'),
-		renderBaremaSection('IV - Participação em Programas / Estágios', barema.participacao_programas || {}, '10'),
-	].join('');
-
-	const observacoesAERI = barema.observacoes || [];
-	baremaObservations.innerHTML = observacoesAERI.length
-		? `
-			<h3>Observações</h3>
-			<ul class="details-list">
-				${observacoesAERI.map((item) => `<li>${item}</li>`).join('')}
-			</ul>
-		`
-		: '';
+	renderBaremaComSecoes(
+		barema,
+		[
+			['Participações/Eventos', 'participacoes_eventos'],
+			['Produção Científica', 'producao_cientifica'],
+			['Representação/Liderança', 'representacao_lideranca'],
+			['Programas/Estágios', 'participacao_programas'],
+		],
+		[
+			['I - Participações / Eventos', 'participacoes_eventos', '10'],
+			['II - Produção Científica', 'producao_cientifica', '10'],
+			['III - Representação / Liderança Estudantil', 'representacao_lideranca', '10'],
+			['IV - Participação em Programas / Estágios', 'participacao_programas', '10'],
+		],
+		'Barema AERI não disponível.',
+	);
 }
 
 // Lê as quantidades digitadas, agrupadas por seção. Só quantidades são
@@ -495,7 +457,7 @@ async function salvarNoHistorico() {
 	if (!lastResultado) return { ok: false, mensagem: '' };
 
 	const tipo = getTipoConsulta();
-	if (!tipo.startsWith('extensao_')) return { ok: false, mensagem: '' };
+	if (!tipo.startsWith('extensao_') && tipo !== 'aeri') return { ok: false, mensagem: '' };
 
 	try {
 		const resposta = await fetch('/api/barema-manual', {
@@ -556,6 +518,7 @@ function aplicarSugestoesPdf() {
 	if (!sugestoesPdf) return 0;
 
 	const tipo = getTipoConsulta();
+	renderAvisosPdf(tipo === 'aeri' ? sugestoesPdf.avisos_aeri : sugestoesPdf.avisos);
 	const porSecao = sugestoesPdf[tipo];
 	if (!porSecao) return 0;
 
@@ -602,7 +565,12 @@ async function enviarPdf(arquivo) {
 		const resposta = await fetch('/api/lattes-pdf', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ pdf_base64: pdfBase64 }),
+			body: JSON.stringify({
+				pdf_base64: pdfBase64,
+				ano_ingresso: getTipoConsulta() === 'aeri'
+					? (document.getElementById('ano-ingresso')?.value || '').trim()
+					: '',
+			}),
 		});
 
 		const dados = await resposta.json();
@@ -611,7 +579,6 @@ async function enviarPdf(arquivo) {
 		}
 
 		sugestoesPdf = dados.sugestoes || null;
-		renderAvisosPdf(dados.sugestoes?.avisos);
 
 		const preenchidos = aplicarSugestoesPdf();
 		const titular = dados.nome ? ` (${dados.nome})` : '';
@@ -815,8 +782,8 @@ function renderFromResultado(resultado) {
 		anoMinimo,
 	);
 
-	// O envio do PDF só faz sentido no PIBEX, que é onde há seções manuais.
-	mostrarPainelPdf(tipo.startsWith('extensao_'));
+	// O envio do PDF vale onde há seções manuais: PIBEX e AERI.
+	mostrarPainelPdf(tipo.startsWith('extensao_') || tipo === 'aeri');
 
 	if (tipo === 'aeri') {
 		if (baremaCardTitle) baremaCardTitle.textContent = 'Barema discente (Edital AERI)';

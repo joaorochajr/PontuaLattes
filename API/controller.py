@@ -1,6 +1,7 @@
 import ast
 import re
 import time
+import unicodedata
 from datetime import date
 from html import unescape
 
@@ -564,87 +565,46 @@ def calcularBaremaAERI(resultado=None, ano_ingresso=None):
 	index_html = dados_lattes.get("index_html") or ""
 	variaveis_js = _extrair_variaveis_js(index_html)
 
-	# ------------------------------------------------------------------
-	# 1. Participações / Organizações em/de Reuniões / Eventos (max 10)
-	# ------------------------------------------------------------------
-	qtd_apresentacoes = _somar_variaveis_por_ano(
-		variaveis_js, "barraAnosProducoesTecnicas",
-		["valoesApresentacoesDeTrabalhos"],
-		ano_minimo=ano_minimo,
-	)
-
-	participacoes_itens = {
-		"Comunicação oral / Apresentação de pôster": _detalhar_item(qtd_apresentacoes, 1.0),
+	quantidades = {
+		"apresentacoes": _somar_variaveis_por_ano(
+			variaveis_js, "barraAnosProducoesTecnicas",
+			["valoesApresentacoesDeTrabalhos"],
+			ano_minimo=ano_minimo,
+		),
+		"artigos_periodicos": _somar_variaveis_por_ano(
+			variaveis_js, "barraAnosProducoesBibliograficas",
+			["valoresArtigosPublicadosPeriodicos"],
+			ano_minimo=ano_minimo,
+		),
+		"resumos_anais": _somar_variaveis_por_ano(
+			variaveis_js, "barraAnosProducoesBibliograficas",
+			["valoresTrabalhosResumidosPublicadosEventos"],
+			ano_minimo=ano_minimo,
+		),
+		"trabalhos_anais": _somar_variaveis_por_ano(
+			variaveis_js, "barraAnosProducoesBibliograficas",
+			["valoresTrabalhosPublicadosEventos"],
+			ano_minimo=ano_minimo,
+		),
+		"producao_artistica": _somar_series_por_ano(
+			variaveis_js, "barraAnosProducoesCulturais",
+			[("cultur",), ("artist",)],
+			ano_minimo=ano_minimo,
+		),
 	}
-	participacoes_bruto = _normalizar_pontuacao(
-		sum(item["pontos"] for item in participacoes_itens.values())
-	)
-	participacoes_limitado = min(participacoes_bruto, 10.0)
 
-	# ------------------------------------------------------------------
-	# 2. Indicadores de Produção Científica, Tecnológica e Artística (max 10)
-	# ------------------------------------------------------------------
-	qtd_artigos_periodicos = _somar_variaveis_por_ano(
-		variaveis_js, "barraAnosProducoesBibliograficas",
-		["valoresArtigosPublicadosPeriodicos"],
-		ano_minimo=ano_minimo,
-	)
-	qtd_textos_jornais = _somar_variaveis_por_ano(
-		variaveis_js, "barraAnosProducoesBibliograficas",
-		["valoresArtigosResumidosPublicadosPeriodicos"],
-		ano_minimo=ano_minimo,
-	)
-	qtd_resumos_anais = _somar_variaveis_por_ano(
-		variaveis_js, "barraAnosProducoesBibliograficas",
-		["valoresTrabalhosResumidosPublicadosEventos"],
-		ano_minimo=ano_minimo,
-	)
-	qtd_trabalhos_anais = _somar_variaveis_por_ano(
-		variaveis_js, "barraAnosProducoesBibliograficas",
-		["valoresTrabalhosPublicadosEventos"],
-		ano_minimo=ano_minimo,
-	)
-	qtd_producao_artistica = _somar_series_por_ano(
-		variaveis_js, "barraAnosProducoesCulturais",
-		[("cultur",), ("artist",)],
-		ano_minimo=ano_minimo,
-	)
+	# As quatro secoes ficam editaveis: o grafico publico do CNPq nao traz
+	# eventos por funcao, representacao estudantil nem bolsas, e tambem nao tem
+	# serie para textos de jornal e resumos expandidos. Esses campos vem do PDF
+	# do curriculo ou sao digitados pelo avaliador.
+	participacoes = _montar_secao(_AERI_EVENTOS, quantidades, 10, editavel=True)
+	producao = _montar_secao(_AERI_PRODUCAO, quantidades, 10, editavel=True)
+	representacao = _montar_secao(_AERI_REPRESENTACAO, quantidades, 10, editavel=True)
+	programas = _montar_secao(_AERI_PROGRAMAS, quantidades, 10, editavel=True)
 
-	producao_itens = {
-		"Artigo completo em periódico": _detalhar_item(qtd_artigos_periodicos, 5.0),
-		"Texto em jornal/revista": _detalhar_item(qtd_textos_jornais, 1.0),
-		"Resumo publicado em anais": _detalhar_item(qtd_resumos_anais, 0.5),
-		"Trabalho completo em anais": _detalhar_item(qtd_trabalhos_anais, 5.0),
-		"Exposição / Apresentação artística": _detalhar_item(qtd_producao_artistica, 5.0),
-	}
-	producao_bruto = _normalizar_pontuacao(
-		sum(item["pontos"] for item in producao_itens.values())
-	)
-	producao_limitada = min(producao_bruto, 10.0)
-
-	# ------------------------------------------------------------------
-	# 3. Representação / Liderança Estudantil (max 10) — não extraível
-	# ------------------------------------------------------------------
-	representacao_itens = {}
-	representacao_bruto = 0.0
-	representacao_limitada = 0.0
-
-	# ------------------------------------------------------------------
-	# 4. Participação em Programa Acadêmico / Estágios (max 10) — não extraível
-	# ------------------------------------------------------------------
-	programas_itens = {}
-	programas_bruto = 0.0
-	programas_limitada = 0.0
-
-	# ------------------------------------------------------------------
-	# Totais
-	# ------------------------------------------------------------------
-	total_bruto = _normalizar_pontuacao(
-		participacoes_bruto + producao_bruto + representacao_bruto + programas_bruto
-	)
-	total_limitado = _normalizar_pontuacao(
-		participacoes_limitado + producao_limitada + representacao_limitada + programas_limitada
-	)
+	secoes = (participacoes, producao, representacao, programas)
+	total_bruto = _normalizar_pontuacao(sum(secao["subtotal_bruto"] for secao in secoes))
+	total_limitado = _normalizar_pontuacao(sum(secao["subtotal_limitado"] for secao in secoes))
 
 	observacoes = [
 		(
@@ -652,34 +612,17 @@ def calcularBaremaAERI(resultado=None, ano_ingresso=None):
 			if ano_minimo
 			else "Ano de ingresso não informado: foi considerado o currículo inteiro. O edital só pontua o que é posterior ao ingresso na graduação."
 		),
-		"Seção 'Representação/Liderança Estudantil' não pode ser extraída automaticamente do Lattes — preencha manualmente.",
-		"Seção 'Participação em Programa Acadêmico/Estágios' não pode ser extraída automaticamente do Lattes — preencha manualmente.",
-		"Itens como premiações, cursos de idioma, participação em eventos da AERI e outros não são identificados automaticamente.",
+		"Eventos por função, representação estudantil, bolsas, estágios, textos de jornal e resumos expandidos não aparecem nos indicadores públicos do CNPq — envie o PDF do currículo ou informe as quantidades nas tabelas.",
+		"Premiações, cursos de idioma, participação em eventos da AERI e outras atividades também devem ser informados manualmente.",
 	]
 
 	return {
 		"success": True,
 		"message": "Barema AERI calculado com sucesso.",
-		"participacoes_eventos": {
-			"itens": participacoes_itens,
-			"subtotal_bruto": participacoes_bruto,
-			"subtotal_limitado": participacoes_limitado,
-		},
-		"producao_cientifica": {
-			"itens": producao_itens,
-			"subtotal_bruto": producao_bruto,
-			"subtotal_limitado": producao_limitada,
-		},
-		"representacao_lideranca": {
-			"itens": representacao_itens,
-			"subtotal_bruto": representacao_bruto,
-			"subtotal_limitado": representacao_limitada,
-		},
-		"participacao_programas": {
-			"itens": programas_itens,
-			"subtotal_bruto": programas_bruto,
-			"subtotal_limitado": programas_limitada,
-		},
+		"participacoes_eventos": participacoes,
+		"producao_cientifica": producao,
+		"representacao_lideranca": representacao,
+		"participacao_programas": programas,
 		"total_bruto": total_bruto,
 		"total_limitado": total_limitado,
 		"observacoes": observacoes,
@@ -802,6 +745,9 @@ def _coletar_quantidades_extensao(variaveis_js, preview_html, index_html):
 		),
 		(("programa", "computador"),),
 	)
+	# O barema docente do PIBEX so pontua "Programa de Computador sem Registro";
+	# o discente nao qualifica. Guarda a contagem sem registro a parte.
+	quantidades["programa_computador_sem_registro"] = quantidades["programa_computador"]
 	# Programa de computador COM registro (INPI) nao entra na producao tecnica:
 	# o Lattes o lista em "Patentes e registros", e o grafico o agrupa em
 	# "Outras patentes e registros" (junto de desenho industrial e topografia
@@ -940,7 +886,7 @@ _EXTENSAO_PRODUCAO_DOCENTE = (
 	("Livros organizados ou publicados", "livros", 2, None),
 	("Capítulos de livro", "capitulos", 1.5, None),
 	("Apresentação de trabalho", "apresentacao_trabalho", 1, None),
-	("Programa de computador (com ou sem registro)", "programa_computador", 0.5, None),
+	("Programa de computador sem registro", "programa_computador_sem_registro", 0.5, None),
 	("Produtos", "produtos", 1, None),
 	("Processos ou técnica", "processos", 1, None),
 	("Trabalhos técnicos", "trabalhos_tecnicos", 1, None),
@@ -978,7 +924,7 @@ _EXTENSAO_PRODUCAO_DISCENTE = (
 	("Livros organizados ou publicados", "livros", 2, None),
 	("Capítulos de livro", "capitulos", 2, None),
 	("Apresentação de trabalho", "apresentacao_trabalho", 1, None),
-	("Programa de computador (com ou sem registro)", "programa_computador", 0.5, None),
+	("Programa de computador", "programa_computador", 0.5, None),
 	("Produtos", "produtos", 0.5, None),
 	("Processos ou técnica", "processos", 0.5, None),
 	("Trabalhos técnicos", "trabalhos_tecnicos", 0.5, None),
@@ -995,6 +941,51 @@ _EXTENSAO_EVENTOS_DISCENTE = (
 	("Participação em eventos", None, 0.5, 5),
 	("Coordenação de eventos técnico-científicos", None, 1, 2),
 	("Ministrante de oficina/minicurso", None, 1, 2),
+)
+
+# Barema AERI - Anexo I do Edital de Mobilidade 03/2026, item 3 (Curriculum Lattes).
+# Cada secao tem teto de 10 pontos. Itens com chave None nao existem nos
+# graficos publicos do Lattes: entram zerados para o PDF ou o avaliador preencher.
+_AERI_ROT_PARTICIPACAO = "Participação em eventos"
+_AERI_ROT_OFICINA_PARTICIPANTE = "Participante de oficina/mini-curso"
+_AERI_ROT_COMISSAO = "Membro de comissão organizadora"
+_AERI_ROT_BOLSISTA = "Bolsista (por ano)"
+
+_AERI_EVENTOS = (
+	("Comunicação oral / Apresentação de pôster", "apresentacoes", 1, None),
+	("Integrante de mesa-redonda, conferencista/palestrante", None, 1, None),
+	("Coordenação de reuniões/eventos científicos", None, 1, None),
+	("Coordenação de mesa/debatedor", None, 1, None),
+	("Ministrante de oficina/mini-curso", None, 1, None),
+	(_AERI_ROT_OFICINA_PARTICIPANTE, None, 0.25, None),
+	(_AERI_ROT_COMISSAO, None, 0.5, None),
+	("Monitor de evento", None, 0.25, None),
+	(_AERI_ROT_PARTICIPACAO, None, 0.1, None),
+	("Premiação (até 2 pontos)", None, 1, 2),
+	("Participação em eventos da AERI", None, 0.5, None),
+	("Curso livre (mais de 30h)", None, 1, None),
+	("Cursos de idioma (por ano)", None, 1, None),
+	("Outras atividades relevantes na área de formação (até 1 ponto)", None, 1, 1),
+)
+
+_AERI_PRODUCAO = (
+	("Artigo completo em periódico", "artigos_periodicos", 5, None),
+	("Texto em jornal/revista", None, 1, None),
+	("Resumo publicado em anais", "resumos_anais", 0.5, None),
+	("Resumo expandido publicado em anais", None, 1, None),
+	("Trabalho completo em anais", "trabalhos_anais", 5, None),
+	("Exposição / Apresentação artística", "producao_artistica", 5, None),
+)
+
+_AERI_REPRESENTACAO = (
+	("Representação estudantil (por ano)", None, 1, None),
+	("Cargo de liderança (por ano)", None, 1, None),
+)
+
+_AERI_PROGRAMAS = (
+	(_AERI_ROT_BOLSISTA, None, 5, None),
+	("Voluntário (por ano)", None, 5, None),
+	("Estágio curricular não obrigatório (por ano)", None, 5, None),
 )
 
 _OBSERVACAO_PERIODO_EXTENSAO = (
@@ -1015,7 +1006,85 @@ def _rotulo(config, indice):
 	return config[indice][0]
 
 
-def sugerir_preenchimento_extensao(dados_pdf):
+def _sem_acento_minusculo(texto):
+	base = unicodedata.normalize("NFKD", str(texto or ""))
+	return "".join(c for c in base if not unicodedata.combining(c)).lower()
+
+
+def _sugerir_aeri(dados_pdf, ano_ingresso):
+	"""Traduz o PDF para as linhas do barema AERI. Se houver ano de ingresso,
+	so entra o que for desse ano em diante."""
+	ano_minimo = ano_ingresso if isinstance(ano_ingresso, int) and ano_ingresso > 0 else 0
+
+	def lista(chave):
+		return [item for item in (dados_pdf.get(chave) or []) if isinstance(item, dict)]
+
+	def dentro_da_janela(ano):
+		# Item sem ano legivel nao e descartado: nao ha como provar que e antigo.
+		return not ano_minimo or ano is None or ano >= ano_minimo
+
+	participacoes = lista("eventos_participacao")
+	organizacoes = lista("eventos_organizacao")
+	participacoes_validas = [e for e in participacoes if dentro_da_janela(e.get("ano"))]
+	organizacoes_validas = [e for e in organizacoes if dentro_da_janela(e.get("ano"))]
+	descartados = (len(participacoes) - len(participacoes_validas)) + (
+		len(organizacoes) - len(organizacoes_validas)
+	)
+
+	oficinas = sum(
+		1 for e in participacoes_validas if "oficina" in _sem_acento_minusculo(e.get("tipo"))
+	)
+
+	anos_com_bolsa = set()
+	bolsas_sem_papel = 0
+	for projeto in lista("projetos_programas"):
+		ano_inicial, ano_final = projeto.get("ano_inicial"), projeto.get("ano_final")
+		if not isinstance(ano_inicial, int) or not isinstance(ano_final, int):
+			continue
+		if projeto.get("bolsista"):
+			for ano in range(ano_inicial, max(ano_inicial, ano_final) + 1):
+				if not ano_minimo or ano >= ano_minimo:
+					anos_com_bolsa.add(ano)
+		elif projeto.get("papel") is None and projeto.get("tem_bolsa"):
+			bolsas_sem_papel += 1
+
+	avisos = []
+	if ano_minimo:
+		if descartados:
+			avisos.append(
+				f"{descartados} evento(s) anteriores a {ano_minimo} foram ignorados (ano de ingresso informado)."
+			)
+	else:
+		avisos.append(
+			"Ano de ingresso não informado: todos os anos do PDF foram contados. "
+			"Informe o ano de ingresso e envie o PDF de novo para respeitar o edital."
+		)
+	avisos.append(
+		"Eventos do tipo oficina foram lançados como 'Participante de oficina/mini-curso'; "
+		"os demais, como 'Participação em eventos'. A organização de eventos entrou como "
+		"'Membro de comissão organizadora'. Se a função foi outra (palestrante, coordenador, "
+		"ministrante), mova a quantidade para a linha correta."
+	)
+	avisos.append(
+		"Bolsista foi contado pelos anos do período dos projetos em que o financiador é uma bolsa. "
+		"Voluntário, estágio, representação estudantil e liderança não constam no Lattes e continuam manuais."
+	)
+	if bolsas_sem_papel:
+		avisos.append(f"{bolsas_sem_papel} projeto(s) com bolsa sem seu nome identificado — confira.")
+
+	return {
+		"participacoes_eventos": {
+			_AERI_ROT_PARTICIPACAO: len(participacoes_validas) - oficinas,
+			_AERI_ROT_OFICINA_PARTICIPANTE: oficinas,
+			_AERI_ROT_COMISSAO: len(organizacoes_validas),
+		},
+		"participacao_programas": {
+			_AERI_ROT_BOLSISTA: len(anos_com_bolsa),
+		},
+	}, avisos
+
+
+def sugerir_preenchimento_extensao(dados_pdf, ano_ingresso=None):
 	dados_pdf = dados_pdf or {}
 
 	def quantidade(chave):
@@ -1055,10 +1124,14 @@ def sugerir_preenchimento_extensao(dados_pdf):
 		"a seção 'Atuação na extensão' do barema discente continua manual."
 	)
 
+	aeri, avisos_aeri = _sugerir_aeri(dados_pdf, ano_ingresso)
+
 	return {
 		"extensao_docente": {"atuacao_extensao": atuacao_docente},
 		"extensao_discente": {"participacao_eventos": eventos_discente},
+		"aeri": aeri,
 		"avisos": avisos,
+		"avisos_aeri": avisos_aeri,
 	}
 
 
@@ -1071,6 +1144,12 @@ def sugerir_preenchimento_extensao(dados_pdf):
 # ---------------------------------------------------------------------------
 
 _SECOES_EDITAVEIS = {
+	"aeri": {
+		"participacoes_eventos": (_AERI_EVENTOS, 10),
+		"producao_cientifica": (_AERI_PRODUCAO, 10),
+		"representacao_lideranca": (_AERI_REPRESENTACAO, 10),
+		"participacao_programas": (_AERI_PROGRAMAS, 10),
+	},
 	"extensao_docente": {
 		"atuacao_extensao": (_EXTENSAO_ATUACAO_DOCENTE, 8),
 	},
@@ -1081,6 +1160,10 @@ _SECOES_EDITAVEIS = {
 }
 
 _SECOES_POR_TIPO = {
+	"aeri": (
+		"participacoes_eventos", "producao_cientifica",
+		"representacao_lideranca", "participacao_programas",
+	),
 	"extensao_docente": (
 		"titulacao", "atuacao_extensao", "producao", "formacao_recursos_humanos",
 	),
