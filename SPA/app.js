@@ -138,6 +138,10 @@ function getIndicadoresPublicacaoUrl(code) {
 		return '-';
 	}
 
+	if (/^\d{16}$/.test(valor)) {
+		return `https://busca-cv-lattes.cnpq.br/curriculo/${valor}`;
+	}
+
 	return `http://buscatextual.cnpq.br/buscatextual/graficos.do?metodo=apresentar&codRHCript=${encodeURIComponent(valor)}`;
 }
 
@@ -190,6 +194,15 @@ function renderSummary(resultado, previewHtml, anoMinimo = getMinimumBaremaYear(
 		['Indicadores de publicação', renderExternalLink(getIndicadoresPublicacaoUrl(resultado.code))],
 		[rotuloPeriodo, escapeHtml(anosConsiderados.join(', ') || 'Nenhum')],
 	];
+	const complemento = resultado.dados_complementares;
+	if (complemento && getTipoConsulta() !== 'ic') {
+		itens.push(['Eventos públicos no Lattes', complemento.status?.eventos === 'ok'
+			? `${complemento.eventos_participacao.length} participação(ões), ${complemento.eventos_organizacao.length} organização(ões)`
+			: 'Coleta incompleta — confira manualmente']);
+		itens.push(['Projetos de extensão públicos no Lattes', complemento.status?.projetos === 'ok'
+			? String(complemento.projetos_extensao.length)
+			: 'Coleta incompleta — confira manualmente']);
+	}
 
 	summaryList.innerHTML = itens
 		.map(([titulo, valor]) => `<li><strong>${titulo}:</strong> ${valor}</li>`)
@@ -248,12 +261,13 @@ function renderBaremaSection(title, section, maximumAllowedLabel, chaveSecao) {
 				data-rotulo="${escapeHtml(label)}"
 				data-peso="${Number(item.peso) || 0}"
 				data-teto="${item.teto_pontos ?? ''}"
+				${item.origem === 'lattes' ? `data-quantidade-lattes="${Number(item.quantidade) || 0}"` : ''}
 				aria-label="Quantidade de ${escapeHtml(label)}"
 			>`
 		: formatNumber(item.quantidade);
 
 	const cabecalhoTotal = editavel
-		? `<span>Informe as quantidades abaixo</span>
+		? `<span>${section.preenchido_lattes ? 'Confira os dados do Lattes e complete o que faltar' : 'Informe as quantidades abaixo'}</span>
 			<span>Subtotal: <strong class="subtotal-secao" data-secao="${escapeHtml(chaveSecao)}">${formatNumber(section.subtotal_limitado)}</strong> / máximo ${maximumAllowedLabel}</span>`
 		: `<span>Pontuação encontrada: ${formatNumber(section.subtotal_bruto)}</span>
 			<span>Máximo permitido: ${maximumAllowedLabel}</span>`;
@@ -261,7 +275,7 @@ function renderBaremaSection(title, section, maximumAllowedLabel, chaveSecao) {
 	return `
 		<div class="barema-card${editavel ? ' barema-card-editavel' : ''}">
 			<div class="barema-card-header">
-				<h3>${title}${editavel ? ' <span class="barema-tag-manual">preenchimento manual</span>' : ''}</h3>
+				<h3>${title}${editavel ? ` <span class="barema-tag-manual">${section.preenchido_lattes ? 'Lattes + conferência' : 'preenchimento manual'}</span>` : ''}</h3>
 				<div class="barema-card-total">
 					${cabecalhoTotal}
 				</div>
@@ -280,7 +294,7 @@ function renderBaremaSection(title, section, maximumAllowedLabel, chaveSecao) {
 						<tbody>
 							${itens.map(([label, item]) => `
 								<tr>
-									<td>${label}${item.teto_pontos != null ? ` <span class="barema-teto-item">máx ${formatNumber(item.teto_pontos)} pts</span>` : ''}</td>
+									<td>${label}${item.teto_pontos != null ? ` <span class="barema-teto-item">máx ${formatNumber(item.teto_pontos)} pts</span>` : ''}${item.origem === 'lattes' ? ' <small class="barema-origem">Valor inicial do Lattes</small>' : ''}</td>
 									<td>${celulaQuantidade(label, item)}</td>
 									<td>${formatNumber(item.peso)}</td>
 									<td class="pontos-celula">${formatNumber(item.pontos)}</td>
@@ -529,6 +543,8 @@ function aplicarSugestoesPdf() {
 				`.qtd-editavel[data-secao="${chaveSecao}"][data-rotulo="${CSS.escape(rotulo)}"]`,
 			);
 			if (campo) {
+				// Um PDF sem a seção legível não deve apagar uma contagem do Lattes.
+				if (Number(quantidade) === 0 && Number(campo.dataset.quantidadeLattes) > 0) return;
 				campo.value = String(Math.max(0, Number(quantidade) || 0));
 				preenchidos += 1;
 			}
@@ -772,7 +788,8 @@ function renderFromResultado(resultado) {
 	if (!resultado) return;
 
 	const tipo = getTipoConsulta();
-	const anoMinimo = tipoUsaUltimosCincoAnos(tipo) ? getMinimumBaremaYear() : 0;
+	const anoMinimo = tipoUsaUltimosCincoAnos(tipo) ? getMinimumBaremaYear()
+		: tipo === 'aeri' ? (Number(resultado.ano_ingresso) || 0) : 0;
 	const baremaCardTitle = document.getElementById('barema-card-title');
 	const statLabel = document.getElementById('stat-barema-label');
 
@@ -867,7 +884,9 @@ form.addEventListener('submit', async (event) => {
 		lastResultado = resultado;
 		renderFromResultado(resultado);
 		resultsSection.classList.add('visible');
-		setStatus('success', 'Coleta realizada com sucesso.');
+		setStatus(resultado.consulta_parcial ? 'info' : 'success', resultado.consulta_parcial
+			? 'Consulta parcial: alguns dados não puderam ser coletados. Confira as observações e os campos editáveis.'
+			: 'Coleta realizada com sucesso. Confira os campos editáveis do barema.');
 	} catch (error) {
 		setStatus('error', error.message || 'Erro inesperado ao chamar a API.');
 	} finally {

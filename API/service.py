@@ -3,6 +3,8 @@ from urllib.parse import urlparse
 
 import requests
 
+from lattes_api import coletar_lattes
+
 
 DEFAULT_HEADERS = {
 	"User-Agent": (

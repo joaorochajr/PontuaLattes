@@ -13,7 +13,7 @@ from database import (
 	registrar_barema_extensao_docente,
 	registrar_consulta,
 )
-from service import getLattesCode, getLattesIndexHtml, getLattesPViewHtml
+from service import coletar_lattes
 
 
 # Armazena o conteúdo retornado
@@ -167,11 +167,12 @@ def _indices_validos_anos(anos, ano_minimo):
 	]
 
 
-def extract_publications(index_html):
-	if not index_html:
+def extract_publications(index_html, variaveis_js=None):
+	if variaveis_js is None:
+		variaveis_js = _extrair_variaveis_js(index_html)
+	if not variaveis_js:
 		return {"anos": [], "series": [], "anos_ultimos_5_anos": [], "series_ultimos_5_anos": [], "total_geral": 0}
 
-	variaveis_js = _extrair_variaveis_js(index_html)
 	years = _normalizar_anos(variaveis_js.get("barraAnosProducoesBibliograficas") or [])
 	ano_minimo_periodo = _obter_ano_minimo_barema()
 	labels = {
@@ -414,11 +415,11 @@ def calcularBarema(resultado=None):
 	preview_html = dados_lattes.get("preview_html") or ""
 	index_html = dados_lattes.get("index_html") or ""
 	publicacoes = dados_lattes.get("publicacoes") or {}
-	variaveis_js = _extrair_variaveis_js(index_html)
+	variaveis_js = dados_lattes.get("variaveis_js") or _extrair_variaveis_js(index_html)
 	ano_minimo = _obter_ano_minimo_barema()
 	publicacoes_periodo = _obter_total_publicacoes_periodo(publicacoes, ano_minimo)
 
-	nivel_titulacao, pontos_titulacao = _calcular_titulacao(preview_html)
+	nivel_titulacao, pontos_titulacao = _calcular_titulacao(dados_lattes.get("titulacao") or preview_html)
 
 	quantidade_patentes = _somar_variaveis_por_ano(
 		variaveis_js,
@@ -563,7 +564,7 @@ def calcularBaremaAERI(resultado=None, ano_ingresso=None):
 		}
 
 	index_html = dados_lattes.get("index_html") or ""
-	variaveis_js = _extrair_variaveis_js(index_html)
+	variaveis_js = dados_lattes.get("variaveis_js") or _extrair_variaveis_js(index_html)
 
 	quantidades = {
 		"apresentacoes": _somar_variaveis_por_ano(
@@ -612,7 +613,7 @@ def calcularBaremaAERI(resultado=None, ano_ingresso=None):
 			if ano_minimo
 			else "Ano de ingresso não informado: foi considerado o currículo inteiro. O edital só pontua o que é posterior ao ingresso na graduação."
 		),
-		"Eventos por função, representação estudantil, bolsas, estágios, textos de jornal e resumos expandidos não aparecem nos indicadores públicos do CNPq — envie o PDF do currículo ou informe as quantidades nas tabelas.",
+		"Funções específicas em eventos, representação estudantil, bolsas, estágios, textos de jornal e resumos expandidos precisam de conferência — complemente pelo PDF ou pelas tabelas.",
 		"Premiações, cursos de idioma, participação em eventos da AERI e outras atividades também devem ser informados manualmente.",
 	]
 
@@ -1193,7 +1194,7 @@ def _montar_secao_por_rotulo(itens_config, quantidades_por_rotulo, teto):
 	}
 
 
-def aplicar_quantidades_manuais(barema, tipo, quantidades):
+def _aplicar_quantidades(barema, tipo, quantidades):
 	"""Refaz as secoes editaveis do barema com as quantidades informadas e
 	recalcula os totais. Devolve None se o tipo nao tiver secoes editaveis ou
 	se o barema recebido nao for valido."""
@@ -1218,9 +1219,79 @@ def aplicar_quantidades_manuais(barema, tipo, quantidades):
 	atualizado["total_limitado"] = _normalizar_pontuacao(
 		sum((atualizado.get(chave) or {}).get("subtotal_limitado", 0) for chave in secoes)
 	)
-	atualizado["ajuste_manual"] = True
-
 	return atualizado
+
+
+def aplicar_quantidades_manuais(barema, tipo, quantidades):
+	atualizado = _aplicar_quantidades(barema, tipo, quantidades)
+	if atualizado is not None:
+		atualizado["ajuste_manual"] = True
+	return atualizado
+
+
+def _completar_baremas_lattes(conteudo, ano_ingresso):
+	"""Aplica somente quantidades comprovadas nas seções públicas do currículo."""
+	dados = conteudo.get("dados_complementares")
+	if not conteudo.get("success") or not dados:
+		return
+	status = dados.get("status") or {}
+	participacoes = dados.get("eventos_participacao") or []
+	organizacoes = dados.get("eventos_organizacao") or []
+	ano_atual = date.today().year
+	for tipo, chave_barema in (("aeri", "barema_aeri"), ("extensao_docente", "barema_extensao_docente"),
+		("extensao_discente", "barema_extensao_discente")):
+		barema = conteudo[chave_barema]
+		avisos = list(dados.get("avisos") or [])
+		preenchimento = {}
+		if status.get("eventos") == "ok" and tipo in ("aeri", "extensao_discente"):
+			minimo = ano_ingresso if tipo == "aeri" and isinstance(ano_ingresso, int) else 0
+			validos = [e for e in participacoes if (
+				(e.get("ano") is None and not minimo) or
+				(isinstance(e.get("ano"), int) and minimo <= e["ano"] <= ano_atual))]
+			if tipo == "aeri":
+				oficinas = sum(1 for e in validos if re.search(r"oficina|mini[- ]?curso", _sem_acento_minusculo(e.get("tipo"))))
+				preenchimento["participacoes_eventos"] = {
+					_AERI_ROT_PARTICIPACAO: len(validos) - oficinas,
+					_AERI_ROT_OFICINA_PARTICIPANTE: oficinas,
+				}
+				if minimo and any(e.get("ano") is None for e in participacoes):
+					avisos.append("Eventos sem ano informado não foram pontuados automaticamente no AERI; confira se ocorreram após o ingresso.")
+			else:
+				preenchimento["participacao_eventos"] = {_rotulo(_EXTENSAO_EVENTOS_DISCENTE, 0): len(validos)}
+			avisos.append(f"Participação em eventos preenchida a partir da lista pública do Lattes: {len(validos)} registro(s) no período considerado. Confira a função exercida em cada evento.")
+			if organizacoes:
+				avisos.append(f"O Lattes informa {len(organizacoes)} registro(s) de organização de eventos, mas não comprova a função de coordenador, ministrante ou membro de comissão. Esses registros continuam para conferência manual.")
+			if dados.get("eventos_nao_classificados"):
+				avisos.append("Há eventos cuja modalidade não foi reconhecida; confira-os manualmente.")
+		if status.get("projetos") == "ok" and tipo == "extensao_docente":
+			itens = {rotulo: 0 for rotulo, *_ in _EXTENSAO_ATUACAO_DOCENTE}
+			pendentes = 0
+			for projeto in dados.get("projetos_extensao") or []:
+				papel, duracao = projeto.get("papel"), projeto.get("duracao_anos")
+				if papel not in ("Coordenador", "Integrante") or duracao is None:
+					pendentes += 1
+					continue
+				indice = (0 if papel == "Coordenador" else 2) + (1 if duracao > 2 else 0)
+				itens[_rotulo(_EXTENSAO_ATUACAO_DOCENTE, indice)] += 1
+			preenchimento["atuacao_extensao"] = itens
+			avisos.append("Atuação na extensão preenchida pelos projetos públicos do Lattes, identificando o titular entre os integrantes e o período informado. Projetos em andamento consideram o ano atual.")
+			if pendentes:
+				avisos.append(f"{pendentes} projeto(s) de extensão sem papel ou período identificável não foram pontuados automaticamente; confira manualmente.")
+		if tipo in ("aeri", "extensao_discente"):
+			avisos.append("Financiamento de projeto não comprova bolsa individual. Bolsista, voluntário e demais vínculos continuam para conferência manual.")
+		if preenchimento:
+			# Preserva os valores dos indicadores nas outras seções editáveis.
+			quantidades = {chave: {rotulo: item["quantidade"] for rotulo, item in barema[chave]["itens"].items()}
+				for chave in _SECOES_EDITAVEIS[tipo]}
+			for chave, itens in preenchimento.items():
+				quantidades[chave].update(itens)
+			barema = _aplicar_quantidades(barema, tipo, quantidades)
+			for chave, itens in preenchimento.items():
+				barema[chave]["preenchido_lattes"] = True
+				for rotulo in itens:
+					barema[chave]["itens"][rotulo]["origem"] = "lattes"
+		barema["observacoes"] = list(barema.get("observacoes") or []) + avisos
+		conteudo[chave_barema] = barema
 
 
 def _preparar_dados_extensao(resultado, rotulo):
@@ -1249,10 +1320,10 @@ def calcularBaremaExtensaoDocente(resultado=None):
 
 	preview_html = dados_lattes.get("preview_html") or ""
 	index_html = dados_lattes.get("index_html") or ""
-	variaveis_js = _extrair_variaveis_js(index_html)
+	variaveis_js = dados_lattes.get("variaveis_js") or _extrair_variaveis_js(index_html)
 	quantidades = _coletar_quantidades_extensao(variaveis_js, preview_html, index_html)
 
-	nivel_titulacao, pontos_titulacao = _calcular_titulacao_extensao(preview_html)
+	nivel_titulacao, pontos_titulacao = _calcular_titulacao_extensao(dados_lattes.get("titulacao") or preview_html)
 	titulacao = {
 		"nivel_maximo": nivel_titulacao,
 		"itens": {
@@ -1283,7 +1354,7 @@ def calcularBaremaExtensaoDocente(resultado=None):
 	)
 
 	observacoes = [
-		"Seção 'II - Atuação na extensão' (máximo 8 pontos) não existe nos gráficos públicos do Lattes — informe as quantidades nos campos da tabela.",
+		"Confira a atuação em extensão nas tabelas. Projetos sem identificação do papel do titular ou do período precisam ser complementados manualmente.",
 		_OBSERVACAO_PERIODO_EXTENSAO,
 	]
 	if pontos_titulacao == 0:
@@ -1309,7 +1380,7 @@ def calcularBaremaExtensaoDiscente(resultado=None):
 
 	preview_html = dados_lattes.get("preview_html") or ""
 	index_html = dados_lattes.get("index_html") or ""
-	variaveis_js = _extrair_variaveis_js(index_html)
+	variaveis_js = dados_lattes.get("variaveis_js") or _extrair_variaveis_js(index_html)
 	quantidades = _coletar_quantidades_extensao(variaveis_js, preview_html, index_html)
 
 	atuacao = _montar_secao(_EXTENSAO_ATUACAO_DISCENTE, quantidades, 6, editavel=True)
@@ -1324,7 +1395,7 @@ def calcularBaremaExtensaoDiscente(resultado=None):
 	)
 
 	observacoes = [
-		"Seções 'I - Atuação na extensão' (máximo 6) e 'III - Participação/organização de eventos' (máximo 9) não existem nos gráficos públicos do Lattes — informe as quantidades nos campos da tabela.",
+		"Confira a participação em eventos e complemente as funções de coordenação/ministrante e os vínculos de bolsista/voluntário nos campos editáveis.",
 		_OBSERVACAO_PERIODO_EXTENSAO,
 	]
 
@@ -1360,45 +1431,16 @@ def _registrar_barema_por_tipo(tipo, consulta_id, conteudo):
 
 # Busca os dados no service
 def buscaLattes(url, tipo="ic", ano_ingresso=None):
-	code = getLattesCode(url)
-
-	if not code or _is_request_error(code):
-		resultado = {
-			"success": False,
-			"url": url,
-			"code": code,
-			"preview_html": None,
-			"index_html": None,
-			"publicacoes": {"anos": [], "series": [], "anos_ultimos_5_anos": [], "series_ultimos_5_anos": [], "total_geral": 0},
-			"message": "Não foi possível encontrar o código interno do currículo.",
-		}
-		conteudo = getConteudo(resultado)
-		conteudo["barema"] = calcularBarema()
-		conteudo["barema_aeri"] = calcularBaremaAERI(ano_ingresso=ano_ingresso)
-		conteudo["barema_extensao_docente"] = calcularBaremaExtensaoDocente()
-		conteudo["barema_extensao_discente"] = calcularBaremaExtensaoDiscente()
-		registrar_consulta(url, conteudo, tipo)
-		return conteudo
-
-	preview_html = getLattesPViewHtml(code)
-	index_html = getLattesIndexHtml(code)
-	nome = _extrair_nome_pessoa(preview_html)
-	resultado = {
-		"success": bool(index_html),
-		"url": url,
-		"code": code,
-		"nome": nome,
-		"preview_html": preview_html,
-		"index_html": index_html,
-		"publicacoes": extract_publications(index_html),
-		"message": "Coleta realizada com sucesso." if index_html else "Não foi possível carregar os índices do currículo.",
-	}
-
-	conteudo = getConteudo(resultado)
-	conteudo["barema"] = calcularBarema()
-	conteudo["barema_aeri"] = calcularBaremaAERI(ano_ingresso=ano_ingresso)
-	conteudo["barema_extensao_docente"] = calcularBaremaExtensaoDocente()
-	conteudo["barema_extensao_discente"] = calcularBaremaExtensaoDiscente()
+	conteudo = coletar_lattes(url)
+	conteudo["ano_ingresso"] = ano_ingresso
+	conteudo["publicacoes"] = extract_publications(None, conteudo.get("variaveis_js", {}))
+	# Cada cálculo recebe a coleta da própria requisição, inclusive em caso de erro.
+	conteudo["barema"] = calcularBarema(conteudo)
+	conteudo["barema_aeri"] = calcularBaremaAERI(conteudo, ano_ingresso=ano_ingresso)
+	conteudo["barema_extensao_docente"] = calcularBaremaExtensaoDocente(conteudo)
+	conteudo["barema_extensao_discente"] = calcularBaremaExtensaoDiscente(conteudo)
+	_completar_baremas_lattes(conteudo, ano_ingresso)
 	consulta_id = registrar_consulta(url, conteudo, tipo)
-	_registrar_barema_por_tipo(tipo, consulta_id, conteudo)
+	if conteudo.get("success"):
+		_registrar_barema_por_tipo(tipo, consulta_id, conteudo)
 	return conteudo

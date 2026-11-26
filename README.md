@@ -25,7 +25,11 @@ Sistema que analisa o currículo Lattes e calcula automaticamente o barema para 
 
 ## Visão geral
 
-O sistema recebe uma URL pública do currículo Lattes (ou apenas o código), consulta os dados públicos disponíveis no CNPq/Buscatextual, extrai indicadores bibliográficos e calcula automaticamente a pontuação do barema conforme as regras do edital selecionado (IC, AERI ou PIBEX).
+O sistema recebe uma URL pública do currículo Lattes (ou apenas o código de 16 dígitos), consulta a API pública usada pelo novo site do CNPq, extrai indicadores bibliográficos e calcula automaticamente a pontuação do barema conforme as regras do edital selecionado (IC, AERI ou PIBEX). Aceita tanto `lattes.cnpq.br/<código>` quanto `busca-cv-lattes.cnpq.br/curriculo/<código>`.
+
+A coleta usa os indicadores por ano e a seção pública de formação acadêmica. Apenas cursos concluídos entram na titulação. Falhas de consulta ou respostas inválidas do CNPq geram erro de coleta, sem registrar um barema zerado; quando a formação não tem dados públicos, a titulação fica como não identificada. A integração está em `API/lattes_api.py`; não depende do HTML ou da execução de JavaScript no navegador.
+
+A consulta também coleta a lista pública de eventos e os projetos de extensão (`API/lattes_secoes.py`). A participação em eventos preenche o PIBEX discente e o AERI, respeitando o ano de ingresso no AERI. Os projetos preenchem a atuação do PIBEX docente quando o titular, seu papel e o período são identificados. Os campos continuam editáveis e indicam os valores iniciais do Lattes. Organização de eventos não é automaticamente convertida em coordenação, nem financiamento de projeto em bolsa individual. Se uma seção estiver indisponível, a consulta é apresentada como parcial, com aviso para conferência.
 
 O backend é um único servidor Python (`BaseHTTPRequestHandler`) que serve a SPA e expõe os endpoints da API. O banco de dados é o [Turso](https://turso.tech) (libSQL).
 
@@ -64,7 +68,7 @@ O edital escolhido na tela inicial define o `tipo` enviado à API e a tabela em 
 | Seção | Máximo | Origem |
 |---|---|---|
 | I — Titulação (maior titulação, não cumulativa) | 4 | Lattes |
-| II — Atuação na extensão | 8 | preenchimento manual |
+| II — Atuação na extensão | 8 | projetos públicos do Lattes + conferência |
 | III — Indicadores de produção científica, tecnológica e artística | 18 | Lattes |
 | IV — Formação de recursos humanos (orientações concluídas) | 10 | Lattes |
 
@@ -74,11 +78,11 @@ O edital escolhido na tela inicial define o `tipo` enviado à API e a tabela em 
 |---|---|---|
 | I — Atuação na extensão (bolsista/voluntário) | 6 | preenchimento manual |
 | II — Indicadores de produção científica, tecnológica e artística | 5 | Lattes |
-| III — Participação/organização de eventos acadêmicos | 9 | preenchimento manual |
+| III — Participação/organização de eventos acadêmicos | 9 | participação pelo Lattes; funções específicas manuais |
 
 O item **C — Plano de Trabalho** (40 pontos) do edital é avaliação humana e não faz parte do sistema.
 
-As seções marcadas como *preenchimento manual* aparecem na tela com todos os critérios e pesos do edital, porém zeradas: os gráficos públicos do Lattes não expõem projetos de extensão nem participação em eventos. O avaliador soma esses pontos manualmente e o sistema registra uma observação indicando isso.
+As seções editáveis já recebem os dados identificados nas listas públicas do Lattes. O avaliador confere os períodos e funções e complementa o que não puder ser determinado, como bolsista/voluntário e coordenação de eventos. O PDF do currículo continua opcional para complementar os campos; no novo Lattes, a impressão própria exige login do titular. As quantidades automáticas entram no cálculo e no histórico no servidor, sem necessidade de enviar PDF.
 
 Os pesos, critérios e tetos ficam concentrados nas constantes `_EXTENSAO_*` do arquivo `API/controller.py` — basta editá-las quando um novo edital mudar a pontuação.
 
@@ -92,6 +96,8 @@ PontuaLattes/
 │   ├── main.py                # servidor HTTP, roteamento e endpoints
 │   ├── controller.py          # lógica de scraping, cálculo dos baremas IC, AERI e PIBEX
 │   ├── service.py             # coleta dos dados públicos do Lattes
+│   ├── lattes_api.py          # integração com a API pública do novo site do CNPq
+│   ├── lattes_secoes.py       # coleta e identificação de eventos e projetos de extensão
 │   ├── database.py            # fachada do banco (reexporta funções do turso_store)
 │   ├── turso_store.py         # camada de persistência — Turso/libSQL
 │   ├── local_store.py         # banco local em SQLite (usado sem TURSO_URL)
