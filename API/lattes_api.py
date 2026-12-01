@@ -9,6 +9,7 @@ from xml.etree import ElementTree
 import requests
 
 from lattes_secoes import coletar_secoes
+from lattes_aeri import coletar_detalhes_aeri
 
 
 API_URL = "https://busca-cv-lattes-api.cnpq.br/busca-textual-api/v1/"
@@ -123,7 +124,7 @@ def extrair_titulacao(xml):
 	return "Não identificado"
 
 
-def coletar_lattes(entrada):
+def coletar_lattes(entrada, *, detalhar_aeri=False):
 	code = extrair_codigo_publico(entrada)
 	resultado = {
 		"success": False, "url": str(entrada or "").strip(), "code": code,
@@ -153,11 +154,18 @@ def coletar_lattes(entrada):
 			response = sessao.get(f"{API_URL}busca-curriculo/cv/{code}/secao.xml", params={"secao": "formacao"}, timeout=TIMEOUT)
 			response.raise_for_status()
 			# 204 é a resposta do CNPq quando a seção não possui dados públicos.
-			titulacao = "Não identificado" if response.status_code == 204 else extrair_titulacao(response.content)
+			formacao_xml = None if response.status_code == 204 else response.content
+			titulacao = extrair_titulacao(formacao_xml) if formacao_xml is not None else "Não identificado"
 			complemento = coletar_secoes(sessao, API_URL, code, nome)
+			avisos_aeri = []
+			if detalhar_aeri:
+				base_cv = f"{API_URL}busca-curriculo/cv/{code}"
+				detalhes, avisos_aeri = coletar_detalhes_aeri(sessao, base_cv, formacao_xml)
+				complemento["aeri"] = detalhes
+				complemento["avisos_aeri"] = avisos_aeri
 		resultado.update(success=True, nome=nome.strip(), titulacao=titulacao,
 			variaveis_js=variaveis, dados_complementares=complemento,
-			consulta_parcial=any(status != "ok" for status in complemento["status"].values()),
+			consulta_parcial=bool(avisos_aeri) or any(status != "ok" for status in complemento["status"].values()),
 			message="Coleta realizada com sucesso.")
 	except requests.RequestException:
 		resultado["message"] = f"Não foi possível consultar {etapa} no CNPq. Tente novamente em instantes."

@@ -55,6 +55,13 @@ def respostas_exemplo():
 	return [response_json({"cvdoc": json.dumps(doc)}), response_json(painel_exemplo()), formacao, response_json([]), atuacoes]
 
 
+def respostas_aeri_vazias():
+	premios = requests.Response()
+	premios.status_code = 200
+	premios._content = b"<PREMIOS-TITULOS/>"
+	return [premios, response_json({"content": [], "number": 0, "totalElements": 0, "last": True})]
+
+
 class EntradaTests(unittest.TestCase):
 	def test_codigo_e_links_antigo_e_novo(self):
 		for entrada in (CODIGO, f"https://lattes.cnpq.br/{CODIGO}", f"http://lattes.cnpq.br/{CODIGO}",
@@ -175,6 +182,7 @@ class ColetaTests(unittest.TestCase):
 	@patch.object(controller, "_registrar_barema_por_tipo")
 	@patch.object(controller, "registrar_consulta", return_value=42)
 	def test_quatro_baremas_preservam_contagens_e_periodos(self, registro, barema, ano):
+		self.session.get.side_effect = respostas_exemplo() + respostas_aeri_vazias()
 		r = controller.buscaLattes(CODIGO, "aeri", ano_ingresso=2024)
 		for chave in ("barema", "barema_aeri", "barema_extensao_docente", "barema_extensao_discente"):
 			self.assertTrue(r[chave]["success"], chave)

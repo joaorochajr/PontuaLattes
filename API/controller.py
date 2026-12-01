@@ -613,8 +613,7 @@ def calcularBaremaAERI(resultado=None, ano_ingresso=None):
 			if ano_minimo
 			else "Ano de ingresso não informado: foi considerado o currículo inteiro. O edital só pontua o que é posterior ao ingresso na graduação."
 		),
-		"Funções específicas em eventos, representação estudantil, bolsas, estágios, textos de jornal e resumos expandidos precisam de conferência — complemente pelo PDF ou pelas tabelas.",
-		"Premiações, cursos de idioma, participação em eventos da AERI e outras atividades também devem ser informados manualmente.",
+		"Confira os valores coletados. Complete funções em eventos, representação estudantil, bolsas, estágios, cursos de idioma e outras atividades que o Lattes não permita identificar.",
 	]
 
 	return {
@@ -1229,6 +1228,52 @@ def aplicar_quantidades_manuais(barema, tipo, quantidades):
 	return atualizado
 
 
+def _preencher_detalhes_aeri(barema, dados, ano_minimo, ano_atual, preenchimento, avisos):
+	detalhes = dados.get("aeri")
+	if detalhes is None:
+		avisos.append("Selecione o AERI antes de consultar para buscar premiações, cursos e produção detalhada.")
+		return
+	avisos.extend(dados.get("avisos_aeri", []))
+
+	def contar(anos):
+		return sum(1 for ano in anos if ano is not None and ano_minimo <= ano <= ano_atual)
+
+	eventos = preenchimento.setdefault("participacoes_eventos", {})
+	if "cursos_livres" in detalhes:
+		eventos["Curso livre (mais de 30h)"] = contar(detalhes["cursos_livres"])
+	if "anos_premiacoes" in detalhes:
+		eventos["Premiação (até 2 pontos)"] = contar(detalhes["anos_premiacoes"])
+	if detalhes.get("premiacoes_para_conferir"):
+		avisos.append("Há registros em Prêmios e títulos cuja condição de premiação ou cujo ano precisam de conferência.")
+	producao = detalhes.get("producao_detalhada")
+	if producao is None:
+		return
+
+	itens = {"Texto em jornal/revista": contar(producao.get("textos_jornal", []))}
+	resumos = contar(producao.get("resumos", []))
+	expandidos = contar(producao.get("resumos_expandidos", []))
+	rotulo_resumo = "Resumo publicado em anais"
+	if resumos + expandidos == barema["producao_cientifica"]["itens"][rotulo_resumo]["quantidade"]:
+		itens[rotulo_resumo] = resumos
+		itens["Resumo expandido publicado em anais"] = expandidos
+	else:
+		avisos.append("A lista de resumos em anais diverge do total dos indicadores. Confira a divisão entre simples e expandidos.")
+	preenchimento["producao_cientifica"] = itens
+
+	rotulo_apresentacao = "Comunicação oral / Apresentação de pôster"
+	total_apresentacoes = contar(producao.get("apresentacoes", []))
+	if total_apresentacoes == barema["participacoes_eventos"]["itens"][rotulo_apresentacao]["quantidade"]:
+		comunicacoes = contar(producao.get("comunicacoes", []))
+		palestras = contar(producao.get("palestras", []))
+		eventos[rotulo_apresentacao] = comunicacoes
+		eventos["Integrante de mesa-redonda, conferencista/palestrante"] = palestras
+		if total_apresentacoes > comunicacoes + palestras:
+			avisos.append("Há apresentações sem modalidade suficiente para o barema. Confira se foram comunicação oral, pôster ou palestra.")
+	else:
+		avisos.append("A lista de apresentações diverge dos indicadores. Confira a quantidade e a modalidade antes de usar a pontuação.")
+	eventos["Ministrante de oficina/mini-curso"] = contar(producao.get("oficinas_ministradas", []))
+
+
 def _completar_baremas_lattes(conteudo, ano_ingresso):
 	"""Aplica somente quantidades comprovadas nas seções públicas do currículo."""
 	dados = conteudo.get("dados_complementares")
@@ -1279,7 +1324,9 @@ def _completar_baremas_lattes(conteudo, ano_ingresso):
 				avisos.append(f"{pendentes} projeto(s) de extensão sem papel ou período identificável não foram pontuados automaticamente; confira manualmente.")
 		if tipo in ("aeri", "extensao_discente"):
 			avisos.append("Financiamento de projeto não comprova bolsa individual. Bolsista, voluntário e demais vínculos continuam para conferência manual.")
-		if preenchimento:
+		if tipo == "aeri":
+			_preencher_detalhes_aeri(barema, dados, ano_ingresso or 0, ano_atual, preenchimento, avisos)
+		if any(preenchimento.values()):
 			# Preserva os valores dos indicadores nas outras seções editáveis.
 			quantidades = {chave: {rotulo: item["quantidade"] for rotulo, item in barema[chave]["itens"].items()}
 				for chave in _SECOES_EDITAVEIS[tipo]}
@@ -1431,7 +1478,7 @@ def _registrar_barema_por_tipo(tipo, consulta_id, conteudo):
 
 # Busca os dados no service
 def buscaLattes(url, tipo="ic", ano_ingresso=None):
-	conteudo = coletar_lattes(url)
+	conteudo = coletar_lattes(url, detalhar_aeri=tipo == "aeri")
 	conteudo["ano_ingresso"] = ano_ingresso
 	conteudo["publicacoes"] = extract_publications(None, conteudo.get("variaveis_js", {}))
 	# Cada cálculo recebe a coleta da própria requisição, inclusive em caso de erro.

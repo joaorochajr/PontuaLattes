@@ -9,7 +9,7 @@ import requests
 import controller
 from lattes_api import coletar_lattes
 from lattes_secoes import extrair_projetos_extensao, normalizar_eventos
-from test_lattes_api import CODIGO, response_json, respostas_exemplo
+from test_lattes_api import CODIGO, response_json, respostas_aeri_vazias, respostas_exemplo
 
 
 def projeto(seq, natureza="EXTENSAO", flag="SIM", inicio="2020", fim="", situacao="EM_ANDAMENTO", codigo=CODIGO):
@@ -93,7 +93,7 @@ class IntegracaoSecoesTests(unittest.TestCase):
 			self.respostas[3] = response_json(eventos)
 		if xml is not None:
 			self.respostas[4]._content = xml.encode("utf-8")
-		self.session.get.side_effect = self.respostas
+		self.session.get.side_effect = self.respostas + respostas_aeri_vazias()
 		with patch.object(controller, "registrar_consulta", return_value=42), patch.object(controller, "_registrar_barema_por_tipo"), patch.object(controller, "_ano_do_edital_ic", return_value=2026):
 			return controller.buscaLattes(CODIGO, "aeri", ano_ingresso=2024)
 
@@ -124,7 +124,7 @@ class IntegracaoSecoesTests(unittest.TestCase):
 		self.assertTrue(r["consulta_parcial"])
 		self.assertEqual(r["dados_complementares"]["status"], {"eventos": "indisponivel", "projetos": "indisponivel"})
 		self.assertNotIn("preenchido_lattes", r["barema_extensao_docente"]["atuacao_extensao"])
-		self.assertNotIn("preenchido_lattes", r["barema_aeri"]["participacoes_eventos"])
+		self.assertNotIn("origem", r["barema_aeri"]["participacoes_eventos"]["itens"]["Participação em eventos"])
 		self.assertIn("consulta está parcial", " ".join(r["barema_aeri"]["observacoes"]))
 
 	def test_sem_dados_publicos_e_lista_publica_vazia_sao_distintos(self):
